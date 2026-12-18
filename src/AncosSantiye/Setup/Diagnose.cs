@@ -34,7 +34,7 @@ public static class Diagnose
     private static readonly Known[] Tools =
     [
         new("claude-code", "Claude Code", ["claude"], [".claude"]),
-        new("opencode", "OpenCode", ["opencode"], [".config/opencode", "AppData/Roaming/opencode"]),
+        new("opencode", "OpenCode", ["opencode"], [".config/opencode", "AppData/Roaming/opencode", "AppData/Roaming/ai.opencode.desktop", "AppData/Local/Programs/ai.opencode.desktop"]),
         new("agy", "Antigravity CLI (agy)", ["agy"], [".gemini/antigravity-cli"]),
         new("codex", "Codex CLI", ["codex"], [".codex"]),
         new("gemini", "Gemini CLI", ["gemini"], [".gemini/settings.json"]),
@@ -44,19 +44,29 @@ public static class Diagnose
     ];
 
     /// <summary>Everything that can be learned without the server. Last events are added by the caller.</summary>
-    public static IReadOnlyList<ToolReport> Detect(string home, string? pathVariable, string serverUrl)
+    public static IReadOnlyList<ToolReport> Detect(string home, string? pathVariable, string serverUrl, string? claudeConfigDir = null)
     {
         var reports = new List<ToolReport>();
         foreach (var tool in Tools)
         {
             var foundBy = new List<string>();
             foundBy.AddRange(tool.Programs.Where(p => OnPath(p, pathVariable)).Select(p => $"{p} on PATH"));
-            foundBy.AddRange(tool.Folders.Where(f => Exists(Path.Combine(home, f))).Select(f => $"~/{f}"));
+            IReadOnlyList<string> claudeDirs = [];
+            if (tool.Id == "claude-code")
+            {
+                claudeDirs = HookInstaller.ConfigDirs(home, claudeConfigDir);
+                foundBy.AddRange(claudeDirs.Select(d => DisplayDir(d, home)));
+            }
+            else
+            {
+                foundBy.AddRange(tool.Folders.Where(f => Exists(Path.Combine(home, f))).Select(f => $"~/{f}"));
+            }
+
             var found = foundBy.Count > 0;
 
             var (status, notes) = tool.Id switch
             {
-                "claude-code" when found => ClaudeCode(home, serverUrl),
+                "claude-code" when found => Safely(() => ClaudeCode(home, serverUrl, claudeDirs)),
                 "agy" when found => Safely(() => AgyHooks.Check(home)),
                 "opencode" when found => Safely(() => OpenCodePlugin.Check(home, serverUrl)),
                 _ when found => (ToolStatus.NotSupported, (IReadOnlyList<string>)[]),
@@ -69,13 +79,69 @@ public static class Diagnose
         return reports;
     }
 
-    /// <summary>Reads ~/.claude/settings.json the way HookInstaller writes it. Never changes it.</summary>
-    private static (string, IReadOnlyList<string>) ClaudeCode(string home, string serverUrl)
+    internal static string DisplayDir(string dir, string home)
     {
-        var path = Path.Combine(home, ".claude", "settings.json");
+        var fullHome = Path.GetFullPath(home).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(fullDir, fullHome, cmp))
+        {
+            return "~";
+        }
+
+        if (fullDir.StartsWith(fullHome + Path.DirectorySeparatorChar, cmp))
+        {
+            return "~/" + fullDir[(fullHome.Length + 1)..].Replace('\\', '/');
+        }
+
+        return Path.GetFileName(fullDir) is { Length: > 0 } name ? $"CLAUDE_CONFIG_DIR ({name})" : "CLAUDE_CONFIG_DIR";
+    }
+
+    /// <summary>Reads every discovered Claude Code config directory's settings.json. Never changes them.</summary>
+    private static (string, IReadOnlyList<string>) ClaudeCode(string home, string serverUrl, IReadOnlyList<string> dirs)
+    {
+        var targets = dirs.Count > 0 ? dirs : [Path.Combine(home, ".claude")];
+        var notes = new List<string>();
+        var connected = 0;
+        var partly = 0;
+
+        foreach (var dir in targets)
+        {
+            var label = DisplayDir(dir, home);
+            var (status, dirNotes) = CheckClaudeDir(Path.Combine(dir, "settings.json"), label, serverUrl);
+            if (status == ToolStatus.Connected)
+            {
+                connected++;
+            }
+            else if (status == ToolStatus.Partly)
+            {
+                partly++;
+            }
+
+            if (targets.Count == 1)
+            {
+                notes.AddRange(dirNotes);
+            }
+            else
+            {
+                notes.Add($"{label}: {status}");
+                notes.AddRange(dirNotes.Select(n => $"{label}: {n}"));
+            }
+        }
+
+        notes.Add("Budget data only comes from terminal sessions (claude); the desktop app does not run the status line.");
+        var overall = connected == targets.Count ? ToolStatus.Connected
+            : connected > 0 || partly > 0 ? ToolStatus.Partly
+            : ToolStatus.NotConnected;
+        return (overall, notes);
+    }
+
+    private static (string, IReadOnlyList<string>) CheckClaudeDir(string path, string label, string serverUrl)
+    {
+        var displayPath = $"{label}/settings.json";
         if (!File.Exists(path))
         {
-            return (ToolStatus.NotConnected, ["No ~/.claude/settings.json yet. Run: ancos-santiye connect claude-code"]);
+            return (ToolStatus.NotConnected, [$"No {displayPath} yet. Run: ancos-santiye connect claude-code"]);
         }
 
         JsonObject? root;
@@ -85,7 +151,7 @@ public static class Diagnose
         }
         catch (System.Text.Json.JsonException)
         {
-            return (ToolStatus.NotConnected, ["~/.claude/settings.json is not valid JSON, so it cannot be checked."]);
+            return (ToolStatus.NotConnected, [$"{displayPath} is not valid JSON, so it cannot be checked."]);
         }
 
         var url = HookInstaller.HookUrl(serverUrl);
@@ -130,7 +196,6 @@ public static class Diagnose
             notes.Add("Your own status line is set, so the Budget panel stays empty unless it passes its input to ancos-santiye statusline.");
         }
 
-        notes.Add("Budget data only comes from terminal sessions (claude); the desktop app does not run the status line.");
         var status = missing.Count == 0 ? ToolStatus.Connected : missing.Count < ClaudeHookMapper.Kinds.Count ? ToolStatus.Partly : ToolStatus.NotConnected;
         return (status, notes);
     }

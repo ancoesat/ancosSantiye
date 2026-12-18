@@ -40,15 +40,20 @@ public class CliTests
         Assert.Equal(AncosSantiye.Updates.Releases.Display(AncosSantiye.Updates.Releases.Current), output.ToString().Trim());
     }
 
-    [Fact]
-    public async Task AgyHook_ServerDown_StillAnswersWithEmptyJson()
+    [Theory]
+    [InlineData("PreToolUse", """{"decision":"ask"}""")]
+    [InlineData("Stop", """{"decision":"stop"}""")]
+    [InlineData("PostToolUse", "{}")]
+    [InlineData("SessionStart", "{}")]
+    [InlineData("PreInvocation", "{}")]
+    public async Task AgyHook_ServerDown_AnswersWithValidContractJson(string eventName, string expected)
     {
         var output = new StringWriter();
 
-        var code = await Cli.Run(["hook", "--from", "agy", "--event", "PreToolUse"], new StringReader("{}"), output, new StringWriter());
+        var code = await Cli.Run(["hook", "--from", "agy", "--event", eventName], new StringReader("{}"), output, new StringWriter());
 
         Assert.Equal(0, code);
-        Assert.Equal("{}", output.ToString().Trim());
+        Assert.Equal(expected, output.ToString().Trim());
     }
 
     [Theory]

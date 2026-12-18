@@ -117,4 +117,40 @@ public sealed class DiagnoseTests : IDisposable
         Assert.False(Diagnose.OnPath("opencode", null));
         Assert.False(Diagnose.OnPath("agy", _bin));
     }
+
+    [Fact]
+    public void OpenCode_IsFoundByWindowsDesktopInstallDir()
+    {
+        Directory.CreateDirectory(Path.Combine(_home, "AppData", "Local", "Programs", "ai.opencode.desktop"));
+
+        var opencode = Tool("opencode");
+
+        Assert.True(opencode.Found);
+        Assert.Contains("~/AppData/Local/Programs/ai.opencode.desktop", opencode.FoundBy);
+    }
+
+    [Fact]
+    public void ClaudeCode_ChecksAllAccountConfigDirs()
+    {
+        var work = Path.Combine(_home, ".claude-work");
+        var extra = Path.Combine(_home, "custom-claude-profile");
+        Directory.CreateDirectory(Path.GetDirectoryName(Settings)!);
+        Directory.CreateDirectory(work);
+        Directory.CreateDirectory(extra);
+        File.WriteAllText(Path.Combine(work, ".credentials.json"), "{}");
+        File.WriteAllText(Path.Combine(extra, "settings.json"), "{}");
+        HookInstaller.Install(Settings, Url, DateTimeOffset.UtcNow);
+
+        var partial = Diagnose.Detect(_home, _bin, Url, extra).Single(r => r.Id == "claude-code");
+        Assert.Equal(ToolStatus.Partly, partial.Status);
+        Assert.Contains("~/.claude", partial.FoundBy);
+        Assert.Contains("~/.claude-work", partial.FoundBy);
+        Assert.Contains("~/custom-claude-profile", partial.FoundBy);
+        Assert.Contains(partial.Notes, n => n.Contains("~/.claude-work") && n.Contains("not connected"));
+
+        Assert.True(Connect.Run("claude-code", true, _home, Url, DateTimeOffset.UtcNow, extra)!.Changed);
+        var full = Diagnose.Detect(_home, _bin, Url, extra).Single(r => r.Id == "claude-code");
+        Assert.Equal(ToolStatus.Connected, full.Status);
+        Assert.DoesNotContain(full.FoundBy.Concat(full.Notes), s => s.Contains(_home));
+    }
 }

@@ -43,7 +43,10 @@ public sealed class ConnectorsTests : IDisposable
         var pre = root[AgyHooks.Key]!["PreToolUse"]![0]!;
         Assert.Equal(".*", pre["matcher"]!.GetValue<string>());
         Assert.Equal("ancos-santiye hook --from agy --event PreToolUse", pre["hooks"]![0]!["command"]!.GetValue<string>());
-        Assert.Null(root[AgyHooks.Key]!["Stop"]![0]!["matcher"]);
+        var stop = root[AgyHooks.Key]!["Stop"]![0]!;
+        Assert.Null(stop["matcher"]);
+        Assert.Null(stop["hooks"]);
+        Assert.Equal("ancos-santiye hook --from agy --event Stop", stop["command"]!.GetValue<string>());
         Assert.Equal(ToolStatus.Connected, AgyHooks.Check(_home).Status);
     }
 
@@ -114,6 +117,11 @@ public sealed class ConnectorsTests : IDisposable
         var text = File.ReadAllText(Plugin);
         Assert.StartsWith(OpenCodePlugin.Mark, text);
         Assert.Contains("\"http://127.0.0.1:5170/hooks/opencode\"", text);
+        Assert.Contains("export default {", text);
+        Assert.Contains("id: \"ancos-santiye\"", text);
+        Assert.Contains("async setup(ctx", text);
+        Assert.Contains("ctx.tool.hook(\"execute.before\"", text);
+        Assert.Contains("ctx.event.subscribe(", text);
         Assert.Equal(ToolStatus.Connected, OpenCodePlugin.Check(_home, Url).Status);
         Assert.False(OpenCodePlugin.Install(Plugin, Url).Changed);
     }
@@ -196,5 +204,26 @@ public sealed class ConnectorsTests : IDisposable
 
         Assert.Equal(ToolStatus.Connected, reports.Single(r => r.Id == "agy").Status);
         Assert.Equal(ToolStatus.NotConnected, reports.Single(r => r.Id == "opencode").Status);
+    }
+
+    [Fact]
+    public void Claude_ConnectAndDisconnect_HandlesMultipleAccountDirs()
+    {
+        var work = Path.Combine(_home, ".claude-work");
+        var extra = Path.Combine(_home, "alt-claude");
+        Directory.CreateDirectory(work);
+        Directory.CreateDirectory(extra);
+        File.WriteAllText(Path.Combine(work, "settings.json"), "{}");
+        File.WriteAllText(Path.Combine(extra, "settings.json"), "{}");
+
+        Assert.True(Connect.Run("claude-code", true, _home, Url, Now, extra)!.Changed);
+        Assert.Contains("/hooks/claude", File.ReadAllText(Path.Combine(_home, ".claude", "settings.json")));
+        Assert.Contains("/hooks/claude", File.ReadAllText(Path.Combine(work, "settings.json")));
+        Assert.Contains("/hooks/claude", File.ReadAllText(Path.Combine(extra, "settings.json")));
+
+        Assert.True(Connect.Run("claude-code", false, _home, Url, Now, extra)!.Changed);
+        Assert.DoesNotContain("/hooks/claude", File.ReadAllText(Path.Combine(_home, ".claude", "settings.json")));
+        Assert.DoesNotContain("/hooks/claude", File.ReadAllText(Path.Combine(work, "settings.json")));
+        Assert.DoesNotContain("/hooks/claude", File.ReadAllText(Path.Combine(extra, "settings.json")));
     }
 }

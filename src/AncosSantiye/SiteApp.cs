@@ -146,9 +146,12 @@ public static class SiteApp
 
         // Which AI tools are on this machine and how far each is connected. Read only.
         // Santiye:Home lets tests point this (and connect) at a temp folder instead of the real home.
-        var home = builder.Configuration["Santiye:Home"] ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var customHome = builder.Configuration["Santiye:Home"];
+        var home = customHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var claudeConfigDir = builder.Configuration["Santiye:ClaudeConfigDir"]
+            ?? (customHome is null ? Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") : null);
         app.MapGet("/diagnose", (SiteHub h, HttpRequest request) =>
-            TypedResults.Ok(Setup.Diagnose.Detect(home, Environment.GetEnvironmentVariable("PATH"), ServerOptions.DefaultUrl)
+            TypedResults.Ok(Setup.Diagnose.Detect(home, Environment.GetEnvironmentVariable("PATH"), ServerOptions.DefaultUrl, claudeConfigDir)
                 .Select(r => r.Id switch
                 {
                     "claude-code" => r with { LastEvent = h.LastEventFrom(Sources.ClaudeCode) },
@@ -157,7 +160,7 @@ public static class SiteApp
                     _ => r,
                 })));
 
-        MapSetup(app, setupGuard, home);
+        MapSetup(app, setupGuard, home, claudeConfigDir);
         MapUpdates(app, setupGuard, checkUpdates, args);
         app.MapGet("/events", (SiteHub h, string? project, CancellationToken ct) => TypedResults.ServerSentEvents(Stream(h, project, ct)));
 
@@ -290,7 +293,7 @@ public static class SiteApp
     /// kept away from /config and /setup/* by the deny list (README). What gets written always points at
     /// <see cref="ServerOptions.DefaultUrl"/>, like the CLI: never at the request's Host, which a caller picks.
     /// </summary>
-    private static void MapSetup(WebApplication app, ActionGuard guard, string home)
+    private static void MapSetup(WebApplication app, ActionGuard guard, string home, string? claudeConfigDir)
     {
         foreach (var (path, connect) in new[] { ("/setup/connect", true), ("/setup/disconnect", false) })
         {
@@ -302,7 +305,7 @@ public static class SiteApp
                 }
 
                 if (await Read<ToolRequest>(request, ct) is not { Tool: { } tool }
-                    || Setup.Connect.Run(tool, connect, home, ServerOptions.DefaultUrl, DateTimeOffset.Now) is not { } result)
+                    || Setup.Connect.Run(tool, connect, home, ServerOptions.DefaultUrl, DateTimeOffset.Now, claudeConfigDir) is not { } result)
                 {
                     return TypedResults.BadRequest(new { ok = false, message = "Unknown tool." });
                 }

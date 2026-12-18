@@ -25,14 +25,14 @@ public static class Cli
             // agy sends no event name in its payload, so its hooks.json passes one. It reads stdout as JSON.
             case ["hook", "--from", "agy", "--event", var name] when AgyHookMapper.Events.Contains(name):
                 await Forward(stdin, url + "/hooks/agy?event=" + name);
-                stdout.WriteLine("{}");
+                stdout.WriteLine(AgyHookResponse(name));
                 return 0;
 
             case ["connect", var tool] when Setup.Connect.Tools.Contains(tool):
-                return Report(Setup.Connect.Run(tool, true, Home, url, DateTimeOffset.Now)!, "installed", stdout, stderr, tool);
+                return Report(Setup.Connect.Run(tool, true, Home, url, DateTimeOffset.Now, ClaudeConfigDir)!, "installed", stdout, stderr, tool);
 
             case ["disconnect", var tool] when Setup.Connect.Tools.Contains(tool):
-                return Report(Setup.Connect.Run(tool, false, Home, url, DateTimeOffset.Now)!, "removed", stdout, stderr, tool);
+                return Report(Setup.Connect.Run(tool, false, Home, url, DateTimeOffset.Now, ClaudeConfigDir)!, "removed", stdout, stderr, tool);
 
             case ["doctor"]:
                 return await Doctor(stdout, url);
@@ -76,6 +76,19 @@ public static class Cli
         "Tools: claude-code, agy, opencode";
 
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    private static string? ClaudeConfigDir => Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+
+    /// <summary>
+    /// JSON reply required on stdout by agy's hook contract. Never returns "allow" on PreToolUse so an
+    /// observer hook can never bypass permission prompts.
+    /// </summary>
+    internal static string AgyHookResponse(string eventName) => eventName switch
+    {
+        "PreToolUse" => """{"decision":"ask"}""",
+        "Stop" => """{"decision":"stop"}""",
+        _ => "{}",
+    };
 
     /// <summary>No arguments, or only server options like --urls. Help flags are not a server start.</summary>
     public static bool IsServerStart(string[] args) =>
@@ -186,7 +199,7 @@ public static class Cli
         }
 
         reports ??= Setup.Diagnose.Detect(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetEnvironmentVariable("PATH"), url);
+            Home, Environment.GetEnvironmentVariable("PATH"), url, ClaudeConfigDir);
         stdout.WriteLine();
         foreach (var r in reports.Where(r => r.Found))
         {

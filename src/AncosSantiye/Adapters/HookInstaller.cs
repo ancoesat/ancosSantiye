@@ -30,7 +30,74 @@ public static class HookInstaller
     };
 
     public static string DefaultSettingsPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "settings.json");
+        Path.Combine(DefaultConfigDir(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")), "settings.json");
+
+    /// <summary>The primary Claude Code config directory: CLAUDE_CONFIG_DIR when rooted, otherwise ~/.claude.</summary>
+    public static string DefaultConfigDir(string home, string? claudeConfigDir) =>
+        !string.IsNullOrWhiteSpace(claudeConfigDir) && Path.IsPathRooted(claudeConfigDir)
+            ? claudeConfigDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            : Path.Combine(home, ".claude");
+
+    /// <summary>
+    /// All Claude Code config directories found for this user: ~/.claude, CLAUDE_CONFIG_DIR (when set),
+    /// and any ~/.claude-* folder that looks like a Claude Code profile (for multi-account setups).
+    /// </summary>
+    public static IReadOnlyList<string> ConfigDirs(string home, string? claudeConfigDir, bool includeDefault = false)
+    {
+        var dirs = new List<string>();
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        void Add(string dir)
+        {
+            var full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (seen.Add(full))
+            {
+                dirs.Add(full);
+            }
+        }
+
+        var primary = Path.Combine(home, ".claude");
+        if (includeDefault || Directory.Exists(primary))
+        {
+            Add(primary);
+        }
+
+        if (!string.IsNullOrWhiteSpace(claudeConfigDir) && Path.IsPathRooted(claudeConfigDir))
+        {
+            if (includeDefault || Directory.Exists(claudeConfigDir))
+            {
+                Add(claudeConfigDir);
+            }
+        }
+
+        if (Directory.Exists(home))
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(home, ".claude-*").Order(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (LooksLikeClaudeConfigDir(dir))
+                    {
+                        Add(dir);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return dirs;
+    }
+
+    private static bool LooksLikeClaudeConfigDir(string dir)
+    {
+        string[] markers = ["settings.json", ".claude.json", ".credentials.json", "projects", "sessions"];
+        return markers.Any(m =>
+        {
+            var path = Path.Combine(dir, m);
+            return File.Exists(path) || Directory.Exists(path);
+        });
+    }
 
     public static string HookUrl(string baseUrl) => baseUrl.TrimEnd('/') + "/hooks/claude";
 
