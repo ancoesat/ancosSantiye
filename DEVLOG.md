@@ -219,6 +219,13 @@ Decision: hook entries set `"timeout": 2`. The endpoint only enqueues and return
 - Claude checked: `check.sh` green (441 tests; the test assembly turns the update check off, so tests never touch the network). Mutations on the folder lane: 4 of 5 caught; the survivor (a blank project name) moved into `ProjectOf` and got its own test. Both update scripts ran for real with stand-ins for `dotnet` and `ancos-santiye`: sh in a test, PowerShell 7 once by hand (Windows PowerShell 5.1 itself not run here). Paths with spaces and apostrophes stay one argument.
 - Not done: the first release with a package is v0.4.0, so the Update link appears from v0.4.1 on. Installs before v0.4.0 have no updater; update those once with `scripts/install-local.ps1`.
 
+## 2026-12-18 v0.4.1: agy hook contract, OpenCode v2 plugin, multi-account Claude Code
+
+- agy: `SessionStart`, `PreInvocation` and `Stop` are now written as flat handler entries in `~/.gemini/config/hooks.json`; only `PreToolUse` and `PostToolUse` keep matcher groups. `ancos-santiye hook --from agy --event` now answers `{"decision":"ask"}` on `PreToolUse` (never `"allow"`, so an observer hook cannot bypass permission prompts), `{"decision":"stop"}` on `Stop`, and `{}` on the others.
+- OpenCode: the v2.6.4 desktop log showed `PluginModule.LoadError: Plugin must export a default definition with an id and an effect or setup function`. Rewrote the generated plugin to export `{ id, async setup(ctx) }` using `ctx.tool.hook("execute.before" / "execute.after")` (mapping error status to `tool.fail`) and `ctx.event.subscribe({ signal })` with cleanup on unload, keeping the same narrow field allowlist and zero imports. Added `AppData/Roaming/ai.opencode.desktop` and `AppData/Local/Programs/ai.opencode.desktop` to `Diagnose` for Windows desktop detection.
+- Multi-account Claude Code: `HookInstaller.ConfigDirs` discovers `~/.claude`, `CLAUDE_CONFIG_DIR` (when rooted), and any `~/.claude-*` folder holding Claude Code markers (`settings.json`, `.claude.json`, `.credentials.json`, `projects`, `sessions`). `Diagnose` reports every discovered profile (using `~`-relative labels) and `connect`/`disconnect claude-code` updates all of them. `SiteApp` passes `CLAUDE_CONFIG_DIR` without leaking it into `Santiye:Home` tests.
+- Checked: 449/449 tests green, 0 warnings, dash check clean.
+
 ## Problems
 
 | Problem | Cause | Fix |
